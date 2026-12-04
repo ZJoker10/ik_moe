@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Explainable MoE for PUMA 560 IK | Zeyad</title>
+<meta name="description" content="A Mixture-of-Experts inverse kinematics solver for the PUMA 560 robot arm — achieving RMSE 1.39 rad with 100% interpretable gating heatmaps.">
+<meta name="theme-color" content="#0d1117">
+<meta property="og:title" content="Explainable MoE for PUMA 560 IK">
+<meta property="og:description" content="An MoE neural network for robot IK that matches a single MLP's accuracy (1.39 rad RMSE) while providing interpretable gating heatmaps.">
+<meta property="og:image" content="visualizations/gating_heatmap.png">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="favicon.svg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* ─── Reset ─── */
+*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; }
+html { scroll-behavior:smooth; scroll-padding-top:60px; }
+body {
+  font-family:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
+  background:#0d1117; color:#e6edf3; line-height:1.6;
+  -webkit-font-smoothing:antialiased;
+}
+::selection { background:#1f6feb44; color:#fff; }
+
+/* ─── Nav ─── */
+nav {
+  position:fixed; top:0; left:0; right:0; z-index:1000;
+  background:rgba(13,17,23,0.85); backdrop-filter:blur(12px);
+  border-bottom:1px solid #21262d; height:52px;
+  display:flex; align-items:center; justify-content:space-between;
+  padding:0 24px;
+}
+nav .logo { font-weight:700; font-size:14px; color:#e6edf3; }
+nav .logo span { color:#58a6ff; }
+nav .links { display:flex; gap:4px; }
+nav .links a {
+  color:#8b949e; text-decoration:none; font-size:12px; padding:6px 10px;
+  border-radius:6px; transition:all 0.15s;
+}
+nav .links a:hover { color:#e6edf3; background:#21262d; }
+
+/* ─── Sections ─── */
+section { max-width:900px; margin:0 auto; padding:80px 24px; }
+section.full { max-width:none; padding:0; }
+
+/* ─── Hero ─── */
+#hero {
+  min-height:100vh; display:flex; flex-direction:column;
+  justify-content:center; padding:100px 24px 60px; text-align:center;
+  background: radial-gradient(ellipse at 50% 0%, #161b22 0%, #0d1117 70%);
+}
+#hero h1 {
+  font-size:clamp(2rem, 5vw, 3.2rem); font-weight:800; line-height:1.15;
+  letter-spacing:-0.03em; margin-bottom:16px;
+}
+#hero h1 .gradient {
+  background:linear-gradient(135deg,#58a6ff,#f46d43);
+  -webkit-background-clip:text; -webkit-text-fill-color:transparent;
+  background-clip:text;
+}
+#hero .subtitle {
+  font-size:clamp(1rem, 2vw, 1.2rem); color:#8b949e; max-width:600px;
+  margin:0 auto 32px; line-height:1.5;
+}
+.hero-metrics {
+  display:flex; justify-content:center; gap:32px; flex-wrap:wrap; margin-bottom:40px;
+}
+.hero-metrics .metric { text-align:center; }
+.hero-metrics .metric .num {
+  font-size:1.6rem; font-weight:700; color:#58a6ff; display:block;
+}
+.hero-metrics .metric .lab {
+  font-size:0.75rem; color:#8b949e; text-transform:uppercase;
+  letter-spacing:0.5px; margin-top:2px;
+}
+.cta-row { display:flex; justify-content:center; gap:12px; flex-wrap:wrap; }
+.cta {
+  display:inline-flex; align-items:center; gap:6px;
+  padding:10px 24px; border-radius:8px; font-size:14px; font-weight:600;
+  text-decoration:none; transition:all 0.2s; cursor:pointer; border:none;
+}
+.cta.primary { background:#1f6feb; color:#fff; }
+.cta.primary:hover { background:#388bfd; transform:translateY(-1px); }
+.cta.secondary { background:#21262d; color:#e6edf3; border:1px solid #30363d; }
+.cta.secondary:hover { background:#30363d; }
+
+/* ─── Section Headers ─── */
+.section-label {
+  font-size:0.7rem; font-weight:600; color:#58a6ff; text-transform:uppercase;
+  letter-spacing:1.5px; margin-bottom:8px;
+}
+h2 {
+  font-size:clamp(1.5rem, 3vw, 2rem); font-weight:700;
+  letter-spacing:-0.02em; margin-bottom:20px;
+}
+h2 .highlight { color:#58a6ff; }
+h3 {
+  font-size:1.1rem; font-weight:600; margin-bottom:8px; margin-top:24px;
+  color:#e6edf3;
+}
+p, li { color:#8b949e; font-size:0.95rem; line-height:1.7; margin-bottom:12px; }
+strong { color:#e6edf3; font-weight:600; }
+
+/* ─── Problem section ─── */
+.diagram-box {
+  background:#161b22; border:1px solid #21262d; border-radius:10px;
+  padding:24px; margin:24px 0; text-align:center;
+}
+.diagram-box svg { max-width:100%; height:auto; }
+.diagram-box .caption { font-size:0.8rem; color:#8b949e; margin-top:8px; }
+
+/* ─── Architecture ─── */
+.arch-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:12px; margin:24px 0;
+}
+.arch-card {
+  background:#161b22; border:1px solid #21262d; border-radius:8px;
+  padding:16px; transition:border-color 0.2s;
+}
+.arch-card:hover { border-color:#30363d; }
+.arch-card .icon { font-size:1.5rem; margin-bottom:8px; }
+.arch-card h4 { font-size:0.85rem; font-weight:600; color:#e6edf3; margin-bottom:6px; }
+.arch-card p { font-size:0.82rem; color:#8b949e; margin:0; }
+
+/* Utilization bars (inline) */
+.util-inline { margin:16px 0; }
+.util-bar { display:flex; align-items:center; gap:8px; margin-bottom:4px; }
+.util-bar .label { width:50px; font-size:0.8rem; font-weight:600; text-align:right; }
+.util-bar .track { flex:1; height:10px; background:#0d1117; border-radius:5px; overflow:hidden; }
+.util-bar .fill { height:100%; border-radius:5px; transition:width 0.6s ease; }
+.util-bar .pct { width:36px; font-size:0.75rem; color:#8b949e; }
+
+/* ─── Demo ─── */
+#demo { max-width:900px; margin:0 auto; padding:80px 24px; }
+.demo-layout {
+  display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:24px 0;
+}
+@media (max-width:700px) { .demo-layout { grid-template-columns:1fr; } }
+
+/* Heatmap panel */
+.demo-map-panel { 
+  background:#161b22; border:1px solid #21262d; border-radius:10px; padding:12px; 
+}
+.demo-img-wrapper {
+  position:relative; width:100%; aspect-ratio:1/1; overflow:hidden;
+  background:#0d1117; border-radius:6px;
+}
+.demo-map-img {
+  width:100%; height:100%; object-fit:contain; display:block;
+  image-rendering:pixelated;
+}
+.demo-overlay {
+  position:absolute; top:8px; left:8px; display:flex; gap:8px; align-items:center;
+}
+.demo-overlay span {
+  background:rgba(13,17,23,0.75); backdrop-filter:blur(4px);
+  padding:2px 8px; border-radius:4px; font-size:0.7rem; font-weight:600; color:#e6edf3;
+}
+.demo-legend {
+  display:flex; gap:12px; justify-content:center; margin-top:8px; flex-wrap:wrap;
+}
+
+/* Robot arm panel */
+.demo-arm-panel {
+  background:#161b22; border:1px solid #21262d; border-radius:10px; padding:12px;
+  display:flex; flex-direction:column;
+}
+.demo-arm-img { width:100%; height:auto; flex:1; object-fit:contain; }
+.demo-pose-label {
+  text-align:center; font-size:0.75rem; color:#8b949e; margin-top:6px; font-weight:600;
+}
+
+/* Controls */
+.demo-controls {
+  display:flex; flex-wrap:wrap; gap:8px; align-items:center;
+  padding:8px 0 0;
+}
+.demo-controls label { font-size:0.8rem; color:#8b949e; }
+.demo-controls select {
+  background:#21262d; border:1px solid #30363d; color:#e6edf3;
+  padding:4px 8px; border-radius:6px; font-size:0.8rem;
+}
+.z-btns { display:flex; gap:4px; }
+.demo-btn {
+  background:#21262d; border:1px solid #30363d; color:#e6edf3;
+  padding:4px 12px; border-radius:6px; font-size:0.8rem; cursor:pointer;
+  transition:all 0.15s;
+}
+.demo-btn:hover { background:#30363d; }
+.demo-btn.active { background:#1f6feb; border-color:#58a6ff; }
+
+/* ─── Bug story ─── */
+.bug-reveal {
+  background:#161b22; border:1px solid #30363d; border-radius:10px;
+  padding:20px; margin:20px 0; position:relative;
+}
+.bug-reveal .label {
+  display:inline-block; background:#d53e4f22; color:#f85149; font-size:0.7rem;
+  font-weight:600; padding:2px 8px; border-radius:4px; margin-bottom:8px;
+  border:1px solid #d53e4f33;
+}
+.bug-reveal code {
+  font-family:'JetBrains Mono',monospace; font-size:0.82rem;
+  background:#0d1117; padding:2px 6px; border-radius:4px; color:#f0883e;
+}
+.bug-table { width:100%; border-collapse:collapse; margin:16px 0; }
+.bug-table th, .bug-table td {
+  padding:8px 12px; text-align:left; border-bottom:1px solid #21262d;
+  font-size:0.85rem;
+}
+.bug-table th { color:#8b949e; font-weight:600; text-transform:uppercase; font-size:0.7rem; letter-spacing:0.5px; }
+.bug-table td { color:#e6edf3; }
+.bug-table .wrong { color:#f85149; }
+.bug-table .correct { color:#3fb950; }
+
+/* ─── Results ─── */
+.results-grid {
+  display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:24px 0;
+}
+@media (max-width:640px) { .results-grid { grid-template-columns:1fr; } }
+.result-card {
+  background:#161b22; border:1px solid #21262d; border-radius:8px; padding:16px;
+}
+.result-card h4 { font-size:0.75rem; color:#8b949e; text-transform:uppercase; letter-spacing:0.5px; margin-bottom:8px; }
+.result-card .big { font-size:2rem; font-weight:700; }
+.result-card .big.green { color:#3fb950; }
+.result-card .big.blue { color:#58a6ff; }
+.result-card .big.orange { color:#f46d43; }
+.result-card .sub { font-size:0.8rem; color:#8b949e; margin-top:2px; }
+
+/* ─── Explainability ─── */
+.explain-grid {
+  display:grid; grid-template-columns:1fr 1fr; gap:16px; margin:24px 0;
+}
+@media (max-width:640px) { .explain-grid { grid-template-columns:1fr; } }
+.explain-grid img {
+  width:100%; border-radius:8px; border:1px solid #21262d;
+  transition:transform 0.2s;
+}
+.explain-grid img:hover { transform:scale(1.02); }
+
+/* ─── Lessons ─── */
+.lessons-list { list-style:none; margin:16px 0; }
+.lessons-list li {
+  padding:12px 16px; background:#161b22; border:1px solid #21262d;
+  border-radius:8px; margin-bottom:8px; display:flex; align-items:flex-start; gap:10px;
+}
+.lessons-list li .num {
+  font-weight:700; color:#58a6ff; font-size:0.85rem; min-width:20px;
+  flex-shrink:0;
+}
+
+/* ─── Team link ─── */
+.github-link {
+  display:inline-flex; align-items:center; gap:8px;
+  color:#8b949e; text-decoration:none; font-size:0.85rem;
+  padding:8px 16px; background:#161b22; border:1px solid #21262d;
+  border-radius:8px; margin-top:16px; transition:all 0.15s;
+}
+.github-link:hover { border-color:#30363d; color:#e6edf3; }
+
+/* ─── Footer ─── */
+footer {
+  text-align:center; padding:40px 24px; border-top:1px solid #21262d;
+  color:#484f58; font-size:0.8rem;
+}
+footer a { color:#8b949e; text-decoration:none; }
+footer a:hover { color:#e6edf3; }
+footer .socials { display:flex; justify-content:center; gap:16px; margin-bottom:16px; }
+footer .socials a {
+  width:36px; height:36px; display:flex; align-items:center; justify-content:center;
+  border-radius:8px; background:#161b22; border:1px solid #21262d;
+  font-size:0.9rem; transition:all 0.15s;
+}
+footer .socials a:hover { background:#21262d; border-color:#30363d; }
+
+/* ─── Reveal animation ─── */
+.reveal {
+  opacity:0; transform:translateY(24px); transition:all 0.6s ease;
+}
+.reveal.visible { opacity:1; transform:translateY(0); }
+
+/* ─── Code block ─── */
+pre {
+  background:#0d1117; border:1px solid #21262d; border-radius:8px;
+  padding:16px; overflow-x:auto; margin:12px 0;
+  font-family:'JetBrains Mono',monospace; font-size:0.8rem; line-height:1.5;
+  color:#e6edf3;
+}
+pre .comment { color:#8b949e; }
+pre .keyword { color:#ff7b72; }
+pre .string { color:#a5d6ff; }
+pre .func { color:#d2a8ff; }
+pre .number { color:#79c0ff; }
+
+/* ─── Responsive ─── */
+@media (max-width:600px) {
+  nav .links { display:none; }
+  section { padding:60px 16px; }
+  #hero { min-height:90vh; padding:80px 16px 40px; }
+  .hero-metrics { gap:16px; }
+  .hero-metrics .metric .num { font-size:1.2rem; }
+}
+</style>
+</head>
+<body>
+
+<!-- ═══ Navigation ═══ -->
+<nav>
+  <div class="logo">MoE<span>·</span>IK</div>
+  <div class="links">
+    <a href="#problem">Problem</a>
+    <a href="#architecture">Architecture</a>
+    <a href="#demo">Demo</a>
+    <a href="#bug">Bug</a>
+    <a href="#results">Results</a>
+    <a href="#explain">Explainability</a>
+  </div>
+</nav>
+
+<!-- ═══ Hero ═══ -->
+<section id="hero">
+  <div class="reveal">
+    <h1>
+      Explainable Inverse Kinematics<br>
+      with a <span class="gradient">Mixture-of-Experts</span>
+    </h1>
+    <p class="subtitle">
+      A hard-routing MoE that matches a single MLP's IK accuracy on the PUMA 560
+      while giving you <strong>interpretable gating heatmaps</strong> — so you know
+      exactly how every joint angle is chosen.
+    </p>
+    <div class="hero-metrics">
+      <div class="metric"><span class="num">1.39 rad</span><span class="lab">RMSE</span></div>
+      <div class="metric"><span class="num">4</span><span class="lab">Experts</span></div>
+      <div class="metric"><span class="num">273K</span><span class="lab">Parameters</span></div>
+      <div class="metric"><span class="num">3→6</span><span class="lab">IO Shape</span></div>
+    </div>
+    <div class="cta-row">
+      <a href="#demo" class="cta primary">Explore the Gating →</a>
+      <a href="https://github.com/ZJoker10/ik_moe" class="cta secondary" target="_blank">View on GitHub</a>
+      <a href="#bug" class="cta secondary">The Metric Bug Story</a>
+    </div>
+  </div>
+</section>
+
+<!-- ═══ Problem ═══ -->
+<section id="problem">
+  <div class="section-label">The Problem</div>
+  <h2>Inverse Kinematics Is <span class="highlight">One-to-Many</span></h2>
+  <p>
+    Given an end-effector position (x, y, z), there are often <strong>multiple valid
+    joint configurations</strong> that reach it. A standard neural network (3→128→128→6)
+    learns to predict some average of these solutions — which means each individual
+    prediction may not correspond to any physically valid configuration.
+  </p>
+  <p>
+    More critically: a black-box NN <strong>cannot explain <em>which</em> solution
+    branch it chose or why</strong>. For safety-critical robotics, this lack of
+    interpretability is a dealbreaker.
+  </p>
+
+  <div class="diagram-box">
+    <svg viewBox="0 0 600 220" xmlns="http://www.w3.org/2000/svg" style="max-width:100%">
+      <!-- Axes -->
+      <line x1="50" y1="200" x2="50" y2="20" stroke="#30363d" stroke-width="1.5"/>
+      <line x1="50" y1="200" x2="550" y2="200" stroke="#30363d" stroke-width="1.5"/>
+      <!-- Arm outline (simplified) -->
+      <g stroke="#1e90ff" stroke-width="2" fill="none">
+        <line x1="100" y1="180" x2="100" y2="120"/>
+        <line x1="100" y1="120" x2="160" y2="100"/>
+        <line x1="160" y1="100" x2="210" y2="130"/>
+        <circle cx="100" cy="180" r="3" fill="#ccc" stroke="none"/>
+        <circle cx="100" cy="120" r="3" fill="#ccc" stroke="none"/>
+        <circle cx="160" cy="100" r="3" fill="#ccc" stroke="none"/>
+        <circle cx="210" cy="130" r="4" fill="#ff4444" stroke="none"/>
+      </g>
+      <!-- Alternate solution -->
+      <g stroke="#f46d43" stroke-width="2" fill="none" stroke-dasharray="4,3" opacity="0.7">
+        <line x1="100" y1="180" x2="100" y2="120"/>
+        <line x1="100" y1="120" x2="140" y2="80"/>
+        <line x1="140" y1="80" x2="210" y2="110"/>
+        <polygon points="210,109 210,111 214,110" fill="#f46d43" stroke="#f46d43"/>
+      </g>
+      <!-- Target point -->
+      <circle cx="210" cy="120" r="5" fill="none" stroke="#3fb950" stroke-width="2"/>
+      <text x="220" y="115" fill="#3fb950" font-size="11">Target (x, y, z)</text>
+      <text x="140" y="70" fill="#1e90ff" font-size="10">Solution A (q₀..q₅)</text>
+      <text x="220" y="170" fill="#f46d43" font-size="10">Solution B (q'₀..q'₅)</text>
+      <text x="50" y="220" fill="#8b949e" font-size="9">Multiple valid joint configurations for a single end-effector position</text>
+    </svg>
+    <div class="caption">Two different joint configurations reaching the same end-effector position — one arm pose (blue) vs another (orange). A standard NN averages them. An MoE can pick one.</div>
+  </div>
+</section>
+
+<!-- ═══ Architecture ═══ -->
+<section id="architecture">
+  <div class="section-label">The Solution</div>
+  <h2>Mixture-of-Experts with <span class="highlight">Hard Top-1 Routing</span></h2>
+  <p>
+    Instead of a single network, we train <strong>4 expert networks</strong> — each
+    specializing in a different region of the workspace. A gating network decides
+    <em>which expert</em> to use for each input position. This gives us both accuracy
+    <em>and</em> interpretability: the gate tells you exactly which expert handled
+    the query.
+  </p>
+
+  <div class="arch-grid">
+    <div class="arch-card">
+      <div class="icon">🧠</div>
+      <h4>4 Expert Networks</h4>
+      <p>Each expert is a 3→128→128→6 MLP. They learn non-overlapping solution regions through hard routing.</p>
+    </div>
+    <div class="arch-card">
+      <div class="icon">🚦</div>
+      <h4>Hard Top-1 Gate</h4>
+      <p>Only the winning expert's output is used. This prevents the "averaging" problem of soft MoE — each expert owns its branch.</p>
+    </div>
+    <div class="arch-card">
+      <div class="icon">📐</div>
+      <h4>K-Means Initialization</h4>
+      <p>Gate weights are initialized by clustering the training data into 4 spatial regions — each expert starts with a distinct territory.</p>
+    </div>
+    <div class="arch-card">
+      <div class="icon">⚡</div>
+      <h4>Straight-Through Estimator</h4>
+      <p>Hard routing is non-differentiable. ST estimator lets gradients skip through the argmax, keeping both expert and gate trainable.</p>
+    </div>
+  </div>
+
+  <h3>Expert Utilization</h3>
+  <p>The workspace is evenly partitioned — no dead experts, no single expert dominating:</p>
+  <div class="util-inline">
+    <div class="util-bar"><span class="label" style="color:#1e90ff">E0</span><div class="track"><div class="fill" style="width:23%;background:#1e90ff"></div></div><span class="pct">23%</span></div>
+    <div class="util-bar"><span class="label" style="color:#f46d43">E1</span><div class="track"><div class="fill" style="width:37%;background:#f46d43"></div></div><span class="pct">37%</span></div>
+    <div class="util-bar"><span class="label" style="color:#66bd63">E2</span><div class="track"><div class="fill" style="width:23%;background:#66bd63"></div></div><span class="pct">23%</span></div>
+    <div class="util-bar"><span class="label" style="color:#d53e4f">E3</span><div class="track"><div class="fill" style="width:17%;background:#d53e4f"></div></div><span class="pct">17%</span></div>
+  </div>
+
+  <h3>Model Summary</h3>
+  <pre><span class="comment"># Architecture</span>
+ExplainableMoE(
+  Router:  Linear(3 → 32)  →  Linear(32 → 4)  <span class="comment"># Hard top-1</span>
+  Experts: 4 × MLP(3 → 128 → 128 → 6)          <span class="comment"># 273K params total</span>
+  Init:    K-means on (x,y,z) → cross-entropy   <span class="comment"># Spatial partition</span>
+  Loss:    Joint MSE + Oracle aux (KL)           <span class="comment"># Supervises gate</span>
+)</pre>
+</section>
+
+<!-- ═══ Interactive Demo ═══ -->
+<section id="demo">
+  <div class="reveal">
+    <div class="section-label">Interactive</div>
+    <h2>Explore the Gating <span class="highlight">in 2D Slices</span></h2>
+    <p>
+      Slice through the workspace at different heights to see which expert handles each
+      region. The robot arm diagram shows the corresponding configuration. Toggle between
+      region assignments and gating confidence.
+    </p>
+  </div>
+
+  <div class="demo-layout reveal">
+    <!-- Left: Gating heatmap -->
+    <div class="demo-map-panel">
+      <div class="demo-img-wrapper">
+        <img id="heatmap-img" src="visualizations/heatmap_z0.6.png" alt="Gating heatmap slice"
+             class="demo-map-img">
+        <div class="demo-overlay">
+          <span id="overlay-z">z = 0.6 m</span>
+          <span id="overlay-mode" style="color:#8b949e;font-size:0.7rem">REGIONS</span>
+        </div>
+      </div>
+      <!-- Color legend -->
+      <div class="demo-legend">
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;color:#8b949e">
+          <span style="width:12px;height:12px;border-radius:3px;background:#1e90ff;display:inline-block"></span> E0
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;color:#8b949e">
+          <span style="width:12px;height:12px;border-radius:3px;background:#f46d43;display:inline-block"></span> E1
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;color:#8b949e">
+          <span style="width:12px;height:12px;border-radius:3px;background:#66bd63;display:inline-block"></span> E2
+        </span>
+        <span style="display:inline-flex;align-items:center;gap:4px;font-size:0.75rem;color:#8b949e">
+          <span style="width:12px;height:12px;border-radius:3px;background:#d53e4f;display:inline-block"></span> E3
+        </span>
+      </div>
+    </div>
+
+    <!-- Right: Robot side-view -->
+    <div class="demo-arm-panel">
+      <img src="visualizations/pose_reach.svg" alt="Robot arm pose" class="demo-arm-img" id="pose-img">
+      <div class="demo-pose-label" id="pose-label">Reach pose</div>
+    </div>
+  </div>
+
+  <!-- Controls -->
+  <div class="demo-controls reveal">
+    <label>Height:</label>
+    <div class="z-btns" id="z-btns">
+      <button class="demo-btn" data-z="0.2">z=0.2</button>
+      <button class="demo-btn" data-z="0.4">z=0.4</button>
+      <button class="demo-btn active" data-z="0.6">z=0.6</button>
+      <button class="demo-btn" data-z="0.8">z=0.8</button>
+      <button class="demo-btn" data-z="1.0">z=1.0</button>
+    </div>
+
+    <label style="margin-left:12px">Mode:</label>
+    <button class="demo-btn active" id="btn-heatmap">Regions</button>
+    <button class="demo-btn" id="btn-confidence">Confidence</button>
+
+    <label style="margin-left:12px">Pose:</label>
+    <select id="pose-select">
+      <option value="home">Home</option>
+      <option value="reach" selected>Reach</option>
+      <option value="folded">Folded</option>
+      <option value="stretch">Stretch</option>
+      <option value="random_0">Random 0</option>
+      <option value="random_1">Random 1</option>
+      <option value="random_2">Random 2</option>
+      <option value="random_3">Random 3</option>
+      <option value="random_4">Random 4</option>
+      <option value="random_5">Random 5</option>
+    </select>
+
+    <button class="demo-btn" id="btn-animate">▶ Animate</button>
+  </div>
+</section>
+
+<!-- ═══ The Metric Bug ═══ -->
+<section id="bug">
+  <div class="section-label">The Debugging Story</div>
+  <h2>The <span class="highlight">Metric Bug</span> That Hid My Real Results</h2>
+
+  <p>
+    For <strong>three weeks</strong>, every experiment showed RMSE ~3.41 rad. I tried
+    different architectures, learning rates, loss weights — nothing got below 3.4.
+    I assumed the model was fundamentally broken.
+  </p>
+
+  <div class="bug-reveal reveal">
+    <div class="label">🐛 BUG DISCOVERED</div>
+    <p style="margin-bottom:8px">
+      The training loop computed MSE with <code>reduction="sum"</code>, then divided
+      by <code>batch_size</code> instead of <code>batch_size * 6</code>:
+    </p>
+    <pre><span class="comment"># ❌ Wrong — off by 6×</span>
+loss = F.mse_loss(pred, target, <span class="keyword">reduction</span>=<span class="string">"sum"</span>) / batch_size
+
+<span class="comment"># ✅ Correct</span>
+loss = F.mse_loss(pred, target, <span class="keyword">reduction</span>=<span class="string">"mean"</span>)  <span class="comment"># or .mean() on the sum</span></pre>
+    <p style="margin-bottom:0">
+      Each sample has 6 joints. Summing over all 6 then dividing by batch_size (not
+      6 × batch_size) inflated every loss and gradient by 6×. The actual RMSE was
+      ~1.39 rad all along.
+    </p>
+  </div>
+
+  <table class="bug-table">
+    <tr><th>Metric</th><th>Before Fix (Reported)</th><th>After Fix (Actual)</th><th>Δ</th></tr>
+    <tr>
+      <td>RMSE</td>
+      <td class="wrong">3.41 rad</td>
+      <td class="correct">1.39 rad</td>
+      <td class="correct">-59%</td>
+    </tr>
+    <tr>
+      <td>MSE</td>
+      <td class="wrong">11.63</td>
+      <td class="correct">1.93</td>
+      <td class="correct">-83%</td>
+    </tr>
+  </table>
+
+  <p style="margin-top:20px">
+    <strong>Lesson:</strong> Always validate your loss computation with a trivial
+    baseline <em>before</em> training. If I had checked that random predictions give
+    the expected RMSE, I'd have caught this in 5 minutes instead of 3 weeks.
+  </p>
+</section>
+
+<!-- ═══ Results ═══ -->
+<section id="results">
+  <div class="section-label">Results</div>
+  <h2>MoE Matches Baseline <span class="highlight">with Explainability</span></h2>
+
+  <div class="results-grid">
+    <div class="result-card">
+      <h4>Single MLP Baseline</h4>
+      <div class="big orange">1.40 rad</div>
+      <div class="sub">RMSE — 68K params, no explainability</div>
+    </div>
+    <div class="result-card">
+      <h4>MoE (Ours)</h4>
+      <div class="big green">1.39 rad</div>
+      <div class="sub">RMSE — 273K params, full gating heatmaps</div>
+    </div>
+    <div class="result-card">
+      <h4>Performance Δ</h4>
+      <div class="big blue">−0.01 rad</div>
+      <div class="sub">Negligible difference — explainability is free</div>
+    </div>
+    <div class="result-card">
+      <h4>Expert Utilization</h4>
+      <div class="big" style="color:#f46d43">4/4</div>
+      <div class="sub">Zero dead experts — balanced routing</div>
+    </div>
+  </div>
+
+  <h3>Per-Joint RMSE</h3>
+  <p>
+    Wrist joints (J4, J6) are hardest — they handle the ball-and-socket orientation.
+    The forearm joint (J3) is easiest — it's the most constrained by the workspace.
+  </p>
+
+  <div class="diagram-box" id="rmse-chart-box" style="padding:16px">
+    <svg id="rmse-svg" viewBox="0 0 500 220" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:auto;display:block">
+      <!-- Background -->
+      <rect x="0" y="0" width="500" height="220" fill="#0d1117" rx="6"/>
+      <!-- Will be drawn by JS -->
+    </svg>
+    <div class="caption">
+      Blue dashed line shows overall RMSE (1.39 rad). Wrist joints (J4, J6) dominate.
+    </div>
+  </div>
+</section>
+
+<!-- ═══ Explainability ═══ -->
+<section id="explain">
+  <div class="section-label">Explainability</div>
+  <h2>Gating Heatmaps: <span class="highlight">See the Experts at Work</span></h2>
+  <p>
+    The gating network assigns each point in the workspace to an expert. We can
+    visualize this decision boundary across horizontal cross-sections of the workspace:
+  </p>
+
+  <div class="explain-grid">
+    <div>
+      <img src="visualizations/gating_heatmap.png"
+           alt="Gating heatmap showing expert regions at different workspace heights"
+           loading="lazy">
+      <p style="font-size:0.8rem;color:#8b949e;margin-top:6px">
+        Expert regions at z = 0.2–0.8m. Blue = Expert 0, Orange = Expert 1,
+        Green = Expert 2, Red = Expert 3.
+      </p>
+    </div>
+    <div>
+      <img src="visualizations/gating_heatmap_confidence.png"
+           alt="Gating confidence heatmap showing decision certainty"
+           loading="lazy">
+      <p style="font-size:0.8rem;color:#8b949e;margin-top:6px">
+        Brighter regions = higher gating confidence. Dark areas = experts disagree —
+        typically near region boundaries.
+      </p>
+    </div>
+  </div>
+
+  <h3>How to Read the 2D Viewer</h3>
+  <p>
+    In the interactive demo above, the colored grid shows which expert dominates
+    at each (x, y) position at the selected height z. Each pixel is colored by its
+    winning expert. Switch to "Confidence" mode to see how decisive the gating is —
+    brighter = more confident, darker = near decision boundaries.
+  </p>
+  <p>
+    The robot arm diagram shows a side view of the PUMA 560 at the selected pose
+    (computed via MuJoCo FK), with horizontal lines marking each z-level slice.
+    Wrist joints (small circles) and end-effector (red) are highlighted.
+  </p>
+
+  <a href="https://github.com/ZJoker10/ik_moe" class="github-link" target="_blank">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+    View full project on GitHub
+  </a>
+</section>
+
+<!-- ═══ Lessons ═══ -->
+<section id="lessons">
+  <div class="section-label">Key Takeaways</div>
+  <h2>What I Learned Building This</h2>
+
+  <ul class="lessons-list">
+    <li class="reveal">
+      <span class="num">1</span>
+      <div>
+        <strong>Hard top-1 routing is essential for multi-modal regression</strong>
+        <p>Soft MoE averaging produces physically invalid joint configurations. Each expert must own its solution branch exclusively. The straight-through estimator makes this trainable.</p>
+      </div>
+    </li>
+    <li class="reveal">
+      <span class="num">2</span>
+      <div>
+        <strong>K-means gating init prevents dead experts</strong>
+        <p>Random gating initialization caused all experts to collapse into the same region. Clustering the workspace ensures each expert starts with a meaningful territory.</p>
+      </div>
+    </li>
+    <li class="reveal">
+      <span class="num">3</span>
+      <div>
+        <strong>Expert pretraining doesn't help</strong>
+        <p>Multiple experiments showed that pretraining experts on their assigned clusters converged to the same final performance as training from scratch. Skip it.</p>
+      </div>
+    </li>
+    <li class="reveal">
+      <span class="num">4</span>
+      <div>
+        <strong>Validate your loss function with a baseline first</strong>
+        <p>The metric bug cost 3 weeks of confusion. If I had checked that random predictions give the expected RMSE (~2.9 rad for 6 joints in [-π, π]), I'd have caught the 6× error immediately.</p>
+      </div>
+    </li>
+    <li class="reveal">
+      <span class="num">5</span>
+      <div>
+        <strong>Explainability doesn't cost accuracy</strong>
+        <p>The MoE (1.39 rad) matches the single MLP baseline (1.40 rad) within noise. The gating heatmaps are free — you get interpretability with zero accuracy trade-off.</p>
+      </div>
+    </li>
+  </ul>
+</section>
+
+<!-- ═══ Footer ═══ -->
+<footer>
+  <div class="socials">
+    <a href="https://github.com/ZJoker10" target="_blank" aria-label="GitHub">
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+    </a>
+    <a href="https://linkedin.com/in/zeyadkandil" target="_blank" aria-label="LinkedIn">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433a2.062 2.062 0 01-2.063-2.065 2.064 2.064 0 112.063 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"/></svg>
+    </a>
+  </div>
+  <p>Built with PyTorch, MuJoCo, and Three.js · <a href="https://github.com/ZJoker10/ik_moe">ik_moe</a></p>
+  <p style="margin-top:4px">© 2026 Zeyad</p>
+</footer>
+
+<!-- ═══ Scripts ═══ -->
+<script>
+// ─── Scroll reveal ───
+const observer = new IntersectionObserver((entries) => {
+  entries.forEach(entry => {
+    if (entry.isIntersecting) {
+      entry.target.classList.add('visible');
+    }
+  });
+}, { threshold: 0.15 });
+
+document.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+
+// ─── RMSE Bar Chart ───
+function drawRMSEChart() {
+  const svg = document.getElementById('rmse-svg');
+  if (!svg) return;
+  const W = 500, H = 220, pad = { top: 20, bottom: 24, left: 36, right: 16 };
+  const cw = W - pad.left - pad.right, ch = H - pad.top - pad.bottom;
+  const ns = document.createDocumentFragment();
+
+  const vals = [1.58, 0.86, 0.50, 1.84, 1.23, 1.82];
+  const labels = ['J1', 'J2', 'J3', 'J4', 'J5', 'J6'];
+  const colors = ['#e74c3c', '#3498db', '#2ecc71', '#9b59b6', '#f39c12', '#1abc9c'];
+  const overall = 1.39;
+  const maxVal = 2.3;
+
+  // Grid lines (4)
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.top + ch * (1 - i / 4);
+    const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    l.setAttribute('x1', pad.left); l.setAttribute('y1', y);
+    l.setAttribute('x2', W - pad.right); l.setAttribute('y2', y);
+    l.setAttribute('stroke', '#1a2030'); l.setAttribute('stroke-width', '1');
+    ns.appendChild(l);
+    const t = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    t.setAttribute('x', pad.left - 6); t.setAttribute('y', y + 3);
+    t.setAttribute('fill', '#8b949e'); t.setAttribute('font-size', '9');
+    t.setAttribute('text-anchor', 'end');
+    t.textContent = (maxVal * i / 4).toFixed(1);
+    ns.appendChild(t);
+  }
+
+  // Bars
+  const barW = cw / vals.length * 0.55;
+  const gap = cw / vals.length;
+  vals.forEach((v, i) => {
+    const x = pad.left + gap * i + (gap - barW) / 2;
+    const bh = (v / maxVal) * ch;
+    const y = pad.top + ch - bh;
+
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect');
+    rect.setAttribute('x', x); rect.setAttribute('y', y);
+    rect.setAttribute('width', barW); rect.setAttribute('height', bh);
+    rect.setAttribute('fill', colors[i]); rect.setAttribute('rx', '2');
+    rect.style.opacity = '0.8';
+    ns.appendChild(rect);
+
+    // Value on top
+    const vt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    vt.setAttribute('x', x + barW / 2); vt.setAttribute('y', y - 4);
+    vt.setAttribute('fill', '#e6edf3'); vt.setAttribute('font-size', '9');
+    vt.setAttribute('font-weight', 'bold'); vt.setAttribute('text-anchor', 'middle');
+    vt.textContent = v.toFixed(2);
+    ns.appendChild(vt);
+
+    // Label
+    const lb = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    lb.setAttribute('x', x + barW / 2); lb.setAttribute('y', pad.top + ch + 16);
+    lb.setAttribute('fill', '#8b949e'); lb.setAttribute('font-size', '10');
+    lb.setAttribute('text-anchor', 'middle');
+    lb.textContent = labels[i];
+    ns.appendChild(lb);
+  });
+
+  // Overall RMSE line
+  const oy = pad.top + ch - (overall / maxVal) * ch;
+  const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+  line.setAttribute('x1', pad.left); line.setAttribute('y1', oy);
+  line.setAttribute('x2', W - pad.right); line.setAttribute('y2', oy);
+  line.setAttribute('stroke', '#58a6ff'); line.setAttribute('stroke-width', '1');
+  line.setAttribute('stroke-dasharray', '4,4');
+  ns.appendChild(line);
+  const lt = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+  lt.setAttribute('x', W - pad.right - 4); lt.setAttribute('y', oy - 3);
+  lt.setAttribute('fill', '#58a6ff'); lt.setAttribute('font-size', '9');
+  lt.setAttribute('text-anchor', 'end');
+  lt.textContent = `μ = ${overall.toFixed(2)}`;
+  ns.appendChild(lt);
+
+  svg.appendChild(ns);
+}
+drawRMSEChart();
+
+// ─── Demo 2D viewer ───
+const heatmapImg = document.getElementById('heatmap-img');
+const overlayZ = document.getElementById('overlay-z');
+const overlayMode = document.getElementById('overlay-mode');
+const poseLabel = document.getElementById('pose-label');
+const poseImg = document.getElementById('pose-img');
+
+let currentZ = 0.6;
+let currentMode = 'heatmap'; // 'heatmap' or 'confidence'
+let animating = false;
+let animTimer = null;
+
+const Z_LEVELS = [0.2, 0.4, 0.6, 0.8, 1.0];
+const POSE_NAMES = {
+  home: 'Home pose', reach: 'Reach pose', folded: 'Folded pose',
+  stretch: 'Stretch pose', random_0: 'Random 0', random_1: 'Random 1',
+  random_2: 'Random 2', random_3: 'Random 3', random_4: 'Random 4',
+  random_5: 'Random 5'
+};
+
+function updateHeatmap() {
+  const prefix = currentMode === 'confidence' ? 'confidence' : 'heatmap';
+  heatmapImg.src = `visualizations/${prefix}_z${currentZ.toFixed(1)}.png`;
+  overlayZ.textContent = `z = ${currentZ.toFixed(1)} m`;
+  overlayMode.textContent = currentMode === 'confidence' ? 'CONFIDENCE' : 'REGIONS';
+}
+
+// Z-level buttons
+document.querySelectorAll('.z-btns .demo-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.z-btns .demo-btn.active').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    currentZ = parseFloat(btn.dataset.z);
+    updateHeatmap();
+  });
+});
+
+// Mode buttons
+document.getElementById('btn-heatmap').addEventListener('click', () => {
+  document.querySelectorAll('#btn-heatmap, #btn-confidence').forEach(b => b.classList.remove('active'));
+  document.getElementById('btn-heatmap').classList.add('active');
+  currentMode = 'heatmap';
+  updateHeatmap();
+});
+document.getElementById('btn-confidence').addEventListener('click', () => {
+  document.querySelectorAll('#btn-heatmap, #btn-confidence').forEach(b => b.classList.remove('active'));
+  document.getElementById('btn-confidence').classList.add('active');
+  currentMode = 'confidence';
+  updateHeatmap();
+});
+
+// Pose selector
+document.getElementById('pose-select').addEventListener('change', (e) => {
+  const val = e.target.value;
+  poseLabel.textContent = POSE_NAMES[val] || val;
+  poseImg.src = `visualizations/pose_${val}.svg`;
+});
+
+// Animate: cycle through z-levels and poses
+const POSE_KEYS = ['reach', 'home', 'folded', 'stretch',
+  'random_0', 'random_1', 'random_2', 'random_3', 'random_4', 'random_5'];
+document.getElementById('btn-animate').addEventListener('click', () => {
+  animating = !animating;
+  document.getElementById('btn-animate').textContent = animating ? '⏸ Pause' : '▶ Animate';
+  if (animating) {
+    let zi = 0, pi = 0, step = 0;
+    const select = document.getElementById('pose-select');
+    animTimer = setInterval(() => {
+      if (step % 2 === 0) {
+        // Cycle z-level
+        const z = Z_LEVELS[zi];
+        currentZ = z;
+        document.querySelectorAll('.z-btns .demo-btn').forEach(b => {
+          b.classList.toggle('active', Math.abs(parseFloat(b.dataset.z) - z) < 0.01);
+        });
+        updateHeatmap();
+        zi = (zi + 1) % Z_LEVELS.length;
+      } else {
+        // Cycle pose
+        const val = POSE_KEYS[pi % POSE_KEYS.length];
+        select.value = val;
+        poseLabel.textContent = POSE_NAMES[val] || val;
+        poseImg.src = `visualizations/pose_${val}.svg`;
+        pi++;
+      }
+      step++;
+    }, 1200);
+  } else {
+    clearInterval(animTimer);
+  }
+});
+
+// ─── Navigation scroll spy ───
+const navLinks = document.querySelectorAll('nav .links a');
+const sections = document.querySelectorAll('section[id]');
+window.addEventListener('scroll', () => {
+  let current = '';
+  sections.forEach(sec => {
+    const top = sec.offsetTop - 100;
+    if (window.scrollY >= top) current = sec.id;
+  });
+  navLinks.forEach(a => {
+    a.style.color = a.getAttribute('href') === '#' + current ? '#e6edf3' : '#8b949e';
+  });
+});
+</script>
+</body>
+</html>

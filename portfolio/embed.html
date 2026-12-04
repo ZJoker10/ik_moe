@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PUMA 560 MoE — 3D Explorer</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:#0d1117; overflow:hidden; height:100vh; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif; }
+  canvas { display:block; }
+
+  /* Minimal overlay */
+  #overlay {
+    position:absolute; top:16px; left:50%; transform:translateX(-50%);
+    background:rgba(13,17,23,0.75); backdrop-filter:blur(8px);
+    border:1px solid #30363d; border-radius:8px;
+    padding:6px 16px; font-size:12px; color:#8b949e;
+    transition:opacity 0.3s; pointer-events:none; user-select:none;
+  }
+  #overlay .val { color:#e6edf3; font-weight:600; }
+
+  /* Tooltip */
+  #tooltip {
+    position:absolute; display:none;
+    background:rgba(13,17,23,0.92); border:1px solid #30363d; border-radius:8px;
+    padding:8px 12px; font-size:11px; line-height:1.5;
+    pointer-events:none; backdrop-filter:blur(8px); z-index:100;
+    min-width:150px; box-shadow:0 4px 20px rgba(0,0,0,0.5);
+  }
+  #tooltip.visible { display:block; }
+  #tooltip .pos { color:#8b949e; font-size:10px; }
+  #tooltip .expert { font-weight:600; margin-top:1px; }
+
+  /* Loading */
+  #loading {
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    background:#0d1117; z-index:200; transition:opacity 0.5s;
+  }
+  #loading.hidden { opacity:0; pointer-events:none; }
+  #loading .spinner { width:28px; height:28px; border:3px solid #21262d; border-top-color:#58a6ff; border-radius:50%; animation:spin 0.8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  #loading .text { margin-top:10px; color:#8b949e; font-size:12px; }
+
+  /* Corner hint */
+  #hint {
+    position:absolute; bottom:16px; left:50%; transform:translateX(-50%);
+    color:#8b949e44; font-size:11px; pointer-events:none; user-select:none;
+    transition:opacity 0.8s;
+  }
+</style>
+</head>
+<body>
+
+<div id="overlay">Height: <span class="val" id="z-label">0.6</span>m · Pose: <span class="val" id="pose-label">reach</span></div>
+<div id="tooltip"></div>
+<div id="loading"><div style="text-align:center"><div class="spinner"></div><div class="text">Loading workspace…</div></div></div>
+<div id="hint">Drag to orbit · Scroll to zoom</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+// ─── DOM ───
+const tooltip = document.getElementById('tooltip');
+const zLabel = document.getElementById('z-label');
+const poseLabel = document.getElementById('pose-label');
+const loading = document.getElementById('loading');
+
+// ─── Scene ───
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d1117);
+scene.fog = new THREE.Fog(0x0d1117, 4, 8);
+
+const camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 20);
+camera.position.set(1.8, 1.2, 2.2);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+document.body.prepend(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 0.35, 0);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 0.6;
+controls.maxDistance = 6;
+controls.update();
+
+// ─── Lighting ───
+scene.add(new THREE.AmbientLight(0x404060, 0.5));
+const sun = new THREE.DirectionalLight(0xffeedd, 2.0);
+sun.position.set(4, 6, 3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(1024, 1024);
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 12;
+sun.shadow.camera.left = -3;
+sun.shadow.camera.right = 3;
+sun.shadow.camera.top = 3;
+sun.shadow.camera.bottom = -3;
+scene.add(sun);
+const fill = new THREE.DirectionalLight(0x8888ff, 0.4);
+fill.position.set(-3, 1, -2);
+scene.add(fill);
+const hemi = new THREE.HemisphereLight(0x87ceeb, 0x362d1a, 0.3);
+scene.add(hemi);
+
+// ─── Ground ───
+const groundGeo = new THREE.PlaneGeometry(5, 5);
+const groundMat = new THREE.MeshStandardMaterial({ color: 0x111520, roughness: 0.9, metalness: 0.1 });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -0.001;
+ground.receiveShadow = true;
+scene.add(ground);
+
+const gridHelper = new THREE.GridHelper(3.5, 14, 0x1e2a3a, 0x151d2d);
+gridHelper.position.y = 0;
+scene.add(gridHelper);
+
+// ─── Gating Surfaces ───
+const EXPERT_COLORS = [
+  new THREE.Color(0x1e90ff), new THREE.Color(0xf46d43),
+  new THREE.Color(0x66bd63), new THREE.Color(0xd53e4f),
+];
+
+let surfaces = [];
+let zLevels = [];
+let metaData = null;
+let currentZIndex = 2;
+let currentOpacity = 0.85;
+let viewMode = 'heatmap';
+
+function buildSurfacesFromBinary(data) {
+  const view = new DataView(data);
+  let offset = 0;
+  const numExp = view.getInt32(offset, true); offset += 4;
+  const numZ = view.getInt32(offset, true); offset += 4;
+  const H = view.getInt32(offset, true); offset += 4;
+  const W = view.getInt32(offset, true); offset += 4;
+  const vertCount = view.getInt32(offset, true); offset += 4;
+  const triCount = view.getInt32(offset, true); offset += 4;
+
+  const zLevels = [];
+  for (let i = 0; i < numZ; i++) {
+    zLevels.push(view.getFloat32(offset, true)); offset += 4;
+  }
+  offset += numExp * 3 * 4;
+
+  const vertBytes = vertCount * 3 * 4;
+  const colorBytes = vertCount * 3 * 4;
+  const indexBytes = triCount * 3 * 4;
+  const surfaces = [];
+
+  for (let iz = 0; iz < numZ; iz++) {
+    const vertsF32 = new Float32Array(data, offset, vertCount * 3);
+    offset += vertBytes;
+    const colorsF32 = new Float32Array(data, offset, vertCount * 3);
+    offset += colorBytes;
+    const indices = new Uint32Array(triCount * 3);
+    for (let i = 0; i < triCount * 3; i++) {
+      indices[i] = view.getUint32(offset + i * 4, true);
+    }
+    offset += indexBytes;
+
+    const geom = new THREE.BufferGeometry();
+    // MuJoCo Z-up → Three.js Y-up: [x, y, z_level] → [x, z_level, y]
+    const fixedVerts = new Float32Array(vertCount * 3);
+    for (let i = 0; i < vertCount; i++) {
+      fixedVerts[i * 3]     = vertsF32[i * 3];
+      fixedVerts[i * 3 + 1] = vertsF32[i * 3 + 2];
+      fixedVerts[i * 3 + 2] = vertsF32[i * 3 + 1];
+    }
+    geom.setAttribute('position', new THREE.BufferAttribute(fixedVerts, 3));
+    geom.setAttribute('color', new THREE.BufferAttribute(colorsF32, 3));
+    geom.setIndex(new THREE.BufferAttribute(indices, 1));
+    geom.computeVertexNormals();
+
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true, transparent: true, opacity: currentOpacity,
+      roughness: 0.3, metalness: 0.05, side: THREE.DoubleSide, depthWrite: true,
+    });
+    const mesh = new THREE.Mesh(geom, mat);
+    mesh.userData.zLevel = zLevels[iz];
+    mesh.userData.zIndex = iz;
+    mesh.userData.heatmapColors = new Float32Array(colorsF32);
+
+    // Confidence colors
+    const confColors = new Float32Array(vertCount * 3);
+    for (let i = 0; i < vertCount; i++) {
+      const r = colorsF32[i*3], g = colorsF32[i*3+1], b = colorsF32[i*3+2];
+      const lum = 0.299*r + 0.587*g + 0.114*b;
+      confColors[i*3] = lum;
+      confColors[i*3+1] = lum*0.3;
+      confColors[i*3+2] = lum*0.6;
+    }
+    mesh.userData.confidenceColors = confColors;
+    scene.add(mesh);
+    surfaces.push(mesh);
+  }
+  return { surfaces, zLevels, H, W, numExp, numZ };
+}
+
+// ─── Robot ───
+let robotGroup = new THREE.Group();
+scene.add(robotGroup);
+
+function makeCylinder(r, h, color, pos) {
+  const g = new THREE.CylinderGeometry(r, r, h, 20);
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.7 });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.position.set(pos[0], pos[1], pos[2]);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function makeCapsule(p1, p2, r, color) {
+  const dx = p2[0]-p1[0], dy = p2[1]-p1[1], dz = p2[2]-p1[2];
+  const len = Math.sqrt(dx*dx + dy*dy + dz*dz);
+  if (len < 0.001) return new THREE.Group();
+  const g = new THREE.CylinderGeometry(r, r, len, 10);
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.7 });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.position.set((p1[0]+p2[0])/2, (p1[1]+p2[1])/2, (p1[2]+p2[2])/2);
+  mesh.quaternion.setFromUnitVectors(
+    new THREE.Vector3(0, 1, 0),
+    new THREE.Vector3(dx, dy, dz).normalize()
+  );
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function makeSphere(r, color, pos) {
+  const g = new THREE.SphereGeometry(r, 16, 16);
+  const m = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.7 });
+  const mesh = new THREE.Mesh(g, m);
+  mesh.position.set(pos[0], pos[1], pos[2]);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+function buildRobot(poseJoints) {
+  robotGroup.clear();
+  robotGroup.add(makeCylinder(0.14, 0.04, 0x555555, [0, 0.02, 0]));
+  robotGroup.add(makeCylinder(0.09, 0.16, 0x555555, [0, 0.12, 0]));
+
+  for (let i = 0; i < poseJoints.length - 1; i++) {
+    const p1 = poseJoints[i].pos;
+    const p2 = poseJoints[i+1].pos;
+    const dx = p2[0]-p1[0], dy = p2[1]-p1[1], dz = p2[2]-p1[2];
+    if (Math.sqrt(dx*dx + dy*dy + dz*dz) < 0.005) continue;
+    const name = poseJoints[i+1].name;
+    let r = 0.055;
+    if (name.startsWith('link4') || name.startsWith('link5')) r = 0.035;
+    else if (name.startsWith('link6')) r = 0.03;
+    else if (name === 'ee') { robotGroup.add(makeSphere(0.02, 0xff4444, p2)); continue; }
+    robotGroup.add(makeCapsule(p1, p2, r, 0x1e90ff));
+  }
+
+  for (let i = 1; i < poseJoints.length; i++) {
+    const p = poseJoints[i].pos;
+    if (i > 0) {
+      const prev = poseJoints[i-1].pos;
+      const ddx = p[0]-prev[0], ddy = p[1]-prev[1], ddz = p[2]-prev[2];
+      if (Math.sqrt(ddx*ddx + ddy*ddy + ddz*ddz) < 0.005) continue;
+    }
+    let r = 0.045;
+    if (poseJoints[i].name.startsWith('link4') || poseJoints[i].name.startsWith('link5')) r = 0.035;
+    else if (poseJoints[i].name.startsWith('link6') || poseJoints[i].name === 'ee') r = 0.025;
+    robotGroup.add(makeSphere(r, 0xcccccc, p));
+  }
+}
+
+function fixRobotPoses(poses) {
+  for (const key of Object.keys(poses)) {
+    for (const j of poses[key].joints) {
+      const tmp = j.pos[1];
+      j.pos[1] = j.pos[2];
+      j.pos[2] = tmp;
+    }
+  }
+}
+
+// ─── Load ───
+let posesData = null;
+let animating = false;
+let animTime = 0;
+let currentPoseKey = 'reach';
+
+async function loadAll() {
+  try {
+    const [metaResp, binResp, posesResp] = await Promise.all([
+      fetch('visualizations/gating_meta.json'),
+      fetch('visualizations/gating_surface.bin'),
+      fetch('visualizations/robot_poses.json'),
+    ]);
+    metaData = await metaResp.json();
+    const buf = await binResp.arrayBuffer();
+    const result = buildSurfacesFromBinary(buf);
+    surfaces = result.surfaces;
+    zLevels = result.zLevels;
+    posesData = await posesResp.json();
+
+    if (posesData.reach) {
+      fixRobotPoses(posesData);
+      buildRobot(posesData.reach.joints);
+    }
+    updateZVisibility();
+  } catch (err) {
+    console.error(err);
+  } finally {
+    loading.classList.add('hidden');
+    hint.style.opacity = '1';
+  }
+}
+
+function updateZVisibility() {
+  const idx = currentZIndex;
+  const clamped = Math.max(0, Math.min(zLevels.length - 1, idx));
+  currentZIndex = clamped;
+  zLabel.textContent = zLevels[clamped].toFixed(1);
+  surfaces.forEach((mesh, i) => { mesh.visible = (i === clamped); });
+}
+
+function setZLevel(level) {
+  const idx = zLevels.indexOf(level);
+  if (idx >= 0) { currentZIndex = idx; updateZVisibility(); }
+}
+
+function setOpacity(op) {
+  currentOpacity = Math.max(0.1, Math.min(1, op));
+  surfaces.forEach(m => { m.material.opacity = currentOpacity; });
+}
+
+function setPose(key) {
+  if (posesData && posesData[key]) {
+    buildRobot(posesData[key].joints);
+    currentPoseKey = key;
+    poseLabel.textContent = key.replace(/_/g, ' ');
+  }
+}
+
+function setMode(mode) {
+  if (mode === 'heatmap' || mode === 'confidence') {
+    viewMode = mode;
+    surfaces.forEach(mesh => {
+      const n = mesh.geometry.getAttribute('position').count;
+      const colors = new Float32Array(n * 3);
+      if (mode === 'heatmap') colors.set(mesh.userData.heatmapColors);
+      else colors.set(mesh.userData.confidenceColors);
+      mesh.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      mesh.geometry.attributes.color.needsUpdate = true;
+    });
+  }
+}
+
+// ─── postMessage API ───
+window.addEventListener('message', (e) => {
+  // Accept messages from same origin or any (for local dev)
+  const msg = e.data;
+  if (!msg || !msg.type) return;
+  switch (msg.type) {
+    case 'setZLevel': setZLevel(msg.value); break;
+    case 'setOpacity': setOpacity(msg.value); break;
+    case 'setPose': setPose(msg.value); break;
+    case 'setMode': setMode(msg.value); break;
+    case 'animate': animating = msg.value; if (msg.value) animTime = 0; break;
+    case 'setZIndex': currentZIndex = msg.value; updateZVisibility(); break;
+  }
+});
+
+// ─── Hover ───
+const raycaster = new THREE.Raycaster();
+const mouse = new THREE.Vector2();
+let hoveredMesh = null;
+
+renderer.domElement.addEventListener('mousemove', (event) => {
+  const rect = renderer.domElement.getBoundingClientRect();
+  mouse.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+  mouse.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+  raycaster.setFromCamera(mouse, camera);
+  const visibleSurfaces = surfaces.filter(m => m.visible);
+  const intersects = raycaster.intersectObjects(visibleSurfaces, false);
+
+  if (intersects.length > 0) {
+    const hit = intersects[0].object;
+    const geom = hit.geometry;
+    const posAttr = geom.getAttribute('position');
+    const colorAttr = geom.getAttribute('color');
+    const idx = hit.face.a;
+    if (idx !== undefined && idx < posAttr.count) {
+      const px = posAttr.getX(idx).toFixed(3);
+      const py = posAttr.getY(idx).toFixed(3);
+      const pz = posAttr.getZ(idx).toFixed(3);
+      const r = colorAttr.getX(idx), g = colorAttr.getY(idx), b = colorAttr.getZ(idx);
+      let bestE = 0, bestDist = Infinity;
+      const ec = metaData.expert_colors_rgb;
+      for (let e = 0; e < ec.length; e++) {
+        const dr = r - ec[e][0]/255, dg = g - ec[e][1]/255, db = b - ec[e][2]/255;
+        const dist = dr*dr + dg*dg + db*db;
+        if (dist < bestDist) { bestDist = dist; bestE = e; }
+      }
+      tooltip.innerHTML = `<div class="pos">(${px}, ${py}, ${pz}) m</div><div class="expert" style="color:#${EXPERT_COLORS[bestE].getHexString()}">● Expert ${bestE}</div>`;
+      tooltip.style.left = (event.clientX - rect.left + 14) + 'px';
+      tooltip.style.top = (event.clientY - rect.top - 10) + 'px';
+      tooltip.classList.add('visible');
+      if (hoveredMesh !== hit) {
+        if (hoveredMesh) hoveredMesh.material.emissive.setHex(0x000000);
+        hit.material.emissive.setHex(0x222244); hit.material.emissiveIntensity = 0.15;
+        hoveredMesh = hit;
+      }
+      return;
+    }
+  }
+  tooltip.classList.remove('visible');
+  if (hoveredMesh) { hoveredMesh.material.emissive.setHex(0x000000); hoveredMesh = null; }
+});
+
+// ─── Resize ───
+window.addEventListener('resize', () => {
+  const w = window.innerWidth, h = window.innerHeight;
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+});
+
+// ─── Animation Loop ───
+let clock = new THREE.Clock();
+const hint = document.getElementById('hint');
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (animating) {
+    animTime += clock.getDelta() * 0.5;
+    const t = (Math.sin(animTime) + 1) / 2;
+    const idx = Math.round(t * (zLevels.length - 1));
+    currentZIndex = Math.max(0, Math.min(zLevels.length - 1, idx));
+    zLabel.textContent = zLevels[currentZIndex].toFixed(1);
+    surfaces.forEach((mesh, i) => { mesh.visible = (i === currentZIndex); });
+  }
+  controls.update();
+  renderer.render(scene, camera);
+}
+
+loadAll();
+animate();
+</script>
+</body>
+</html>
