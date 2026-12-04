@@ -1,0 +1,208 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PUMA 560-inspired 6-DOF manipulator -- MuJoCo MJCF model.
+
+  DH parameters (m, rad) from ik_arm/arm_config.yaml:
+    Joint |   a   |   d   |  alpha  | offset
+    1     |  0.00 |  0.30 | +pi/2   | 0.0
+    2     |  0.30 |  0.00 |  0      | 0.0
+    3     |  0.10 |  0.00 | -pi/2   | 0.0
+    4     |  0.00 |  0.30 | +pi/2   | 0.0
+    5     |  0.00 |  0.00 | -pi/2   | 0.0
+    6     |  0.00 |  0.15 |  0      | 0.0
+
+  At q = (0,0,0,0,0,0): EE position = (0.40, 0.00, 0.75)
+-->
+<mujoco model="ik_arm_puma560">
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!--  Compiler / Options                                       -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <compiler
+    angle="radian"
+    coordinate="local"
+    autolimits="true"
+    meshdir="none"/>
+
+  <!-- 500 Hz physics, Earth gravity -->
+  <option
+    timestep="0.002"
+    gravity="0 0 -9.81"
+    iterations="50"
+    tolerance="1e-10"/>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!--  Defaults                                                 -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <default>
+    <geom
+      type="capsule"
+      condim="1"
+      friction="0.8 0.1 0.01"
+      solref="0.01 1"/>
+
+    <joint
+      type="hinge"
+      stiffness="0"
+      damping="0.1"
+      armature="0.01"
+      frictionloss="0.001"/>
+
+    <motor
+      ctrllimited="true"
+      ctrlrange="-10 10"
+      gear="50"/>
+  </default>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!--  Visual / World                                           -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <asset>
+    <texture name="checker" type="2d" builtin="checker"
+      width="300" height="300"
+      rgb1="0.20 0.20 0.20" rgb2="0.25 0.25 0.25"/>
+    <material name="ground_mat" texture="checker" texrepeat="5 5" reflectance="0.1"/>
+  </asset>
+
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <headlight ambient="0.3 0.3 0.4" diffuse="0.7 0.7 0.8" specular="0.3 0.3 0.3"/>
+    <quality shadowsize="2048"/>
+  </visual>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!--  Kinematic Tree                                           -->
+  <!--                                                           -->
+  <!--  body pos = (dx, dy, dz) in parent's frame                -->
+  <!--  joint axis = rotation axis in parent's frame             -->
+  <!--                                                           -->
+  <!--  Joint positions at q=0:                                  -->
+  <!--    J1: (0.00, 0.00, 0.00)   J2: (0.00, 0.00, 0.30)      -->
+  <!--    J3: (0.30, 0.00, 0.30)   J4: (0.40, 0.00, 0.60)      -->
+  <!--    J5: (0.40, 0.00, 0.60)   J6: (0.40, 0.00, 0.60)      -->
+  <!--    EE: (0.40, 0.00, 0.75)                                 -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <worldbody>
+    <!-- Ground plane -->
+    <geom name="ground" type="plane" size="2 2 0.02" material="ground_mat"/>
+
+    <!-- ── Link 0: Fixed base ── -->
+    <body name="base" pos="0 0 0">
+      <geom name="base_plate"  type="cylinder" size="0.14 0.02" pos="0 0 0.02" rgba="0.45 0.45 0.45 1" contype="0" conaffinity="0"/>
+      <geom name="base_pillar" type="cylinder" size="0.09 0.08" pos="0 0 0.12" rgba="0.45 0.45 0.45 1" contype="0" conaffinity="0"/>
+      <inertial pos="0 0 0.12" mass="10.0" diaginertia="0.05 0.05 0.08"/>
+
+      <!-- ── Joint 1: Waist (Z-axis rotation) ── -->
+      <!-- At q=0: origin (0, 0, 0). Visual is a cylinder from z=0 to z=0.30 -->
+      <body name="link1" pos="0 0 0">
+        <joint name="joint1" axis="0 0 1"
+          limited="true" range="-3.1416 3.1416"/>
+
+        <!-- Visual: waist column from base to shoulder height (z=0 to z=0.30) -->
+        <geom name="link1_visual" type="cylinder"
+          size="0.08 0.15" pos="0 0 0.15" rgba="0.15 0.55 0.90 1"
+          contype="0" conaffinity="0"/>
+        <inertial pos="0 0 0.15" mass="3.0" diaginertia="0.01 0.01 0.005"/>
+
+        <!-- ── Joint 2: Shoulder pitch (Y-axis) ── -->
+        <!-- At q=0: upper arm spans from (0,0,0.30) to (0.30,0,0.30) -->
+        <body name="link2" pos="0 0 0.30">
+          <joint name="joint2" axis="0 1 0"
+            limited="true" range="-2.0944 2.0944"/>
+
+        <geom name="link2_visual" type="capsule"
+          size="0.055" fromto="0 0 0 0.30 0 0" rgba="0.15 0.55 0.90 1"
+          contype="0" conaffinity="0"/>
+          <inertial pos="0.15 0 0" mass="4.0" diaginertia="0.01 0.03 0.03"/>
+
+          <!-- ── Joint 3: Elbow pitch (Y-axis) ── -->
+          <!-- At q=0: forearm spans from (0.30,0,0.30) to (0.40,0,0.30) -->
+          <body name="link3" pos="0.30 0 0">
+            <joint name="joint3" axis="0 1 0"
+              limited="true" range="-2.0944 2.0944"/>
+
+        <geom name="link3_visual" type="capsule"
+          size="0.04" fromto="0 0 0 0.10 0 0" rgba="0.15 0.55 0.90 1"
+          contype="0" conaffinity="0"/>
+            <inertial pos="0.05 0 0" mass="1.5" diaginertia="0.002 0.005 0.005"/>
+
+            <!-- ── Link 4: Stem from elbow to wrist center ── -->
+            <!-- a3=0.10 (X) + d4=0.30 (Z) = (0.10, 0, 0.30) from joint3 -->
+            <!-- Joint 4 at (0.40, 0, 0.60), rotates about Z -->
+            <body name="link4" pos="0.10 0 0.30">
+              <joint name="joint4" axis="0 0 1"
+                limited="true" range="-3.1416 3.1416"/>
+
+              <!-- Visual: vertical stem from elbow to wrist center -->
+              <!-- The stem is in link4's frame which is same as link3 (world-aligned at q=0) -->
+              <!-- Capsule from (0,0,-0.15) to (0,0,0.15) gives a 0.30m stem -->
+        <geom name="link4_visual" type="capsule"
+          size="0.035" fromto="0 0 -0.15 0 0 0.15" rgba="0.15 0.55 0.90 1"
+          contype="0" conaffinity="0"/>
+              <inertial pos="0 0 0" mass="0.8" diaginertia="0.001 0.001 0.002"/>
+
+              <!-- ── Joint 5: Wrist pitch (Y-axis) ── -->
+              <!-- At same position as joint 4 (d5=0, a5=0) -->
+              <body name="link5" pos="0 0 0">
+                <joint name="joint5" axis="0 1 0"
+                  limited="true" range="-2.0944 2.0944"/>
+
+                <geom name="link5_visual" type="sphere"
+                  size="0.035" rgba="0.15 0.55 0.90 1"
+                  contype="0" conaffinity="0"/>
+                <inertial pos="0 0 0" mass="0.3" diaginertia="2e-4 2e-4 2e-4"/>
+
+                <!-- ── Joint 6: Wrist roll 2 (Z-axis) ── -->
+                <!-- At same position as joint 4/5 (d6 offset is on the ee body) -->
+                <body name="link6" pos="0 0 0">
+                  <joint name="joint6" axis="0 0 1"
+                    limited="true" range="-3.1416 3.1416"/>
+
+                <geom name="link6_visual" type="cylinder"
+                  size="0.03 0.02" pos="0 0 0.02" rgba="0.15 0.55 0.90 1"
+                  contype="0" conaffinity="0"/>
+                  <inertial pos="0 0 0.02" mass="0.2" diaginertia="1e-4 1e-4 1e-4"/>
+
+                  <!-- ── End Effector (d6 = 0.15) ── -->
+                  <body name="ee" pos="0 0 0.15">
+                    <site name="tip" pos="0 0 0" type="sphere" size="0.005" rgba="1 0 0 1"/>
+                    <geom name="ee_visual" type="sphere"
+                      size="0.02" rgba="0.9 0.2 0.2 1"
+                      contype="0" conaffinity="0"/>
+                  </body>
+                </body>
+              </body>
+            </body>
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!--  Actuators (torque control with gear reduction)           -->
+  <!--                                                           -->
+  <!--  Using <motor> actuators: ctrl = torque command (before    -->
+  <!--  gear reduction). The ROS2 node applies gravity-           -->
+  <!--  compensated PD control to compute torque commands.       -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <actuator>
+    <motor name="motor1" joint="joint1" gear="20" ctrlrange="-5 5"/>
+    <motor name="motor2" joint="joint2" gear="40" ctrlrange="-8 8"/>
+    <motor name="motor3" joint="joint3" gear="40" ctrlrange="-8 8"/>
+    <motor name="motor4" joint="joint4" gear="10" ctrlrange="-3 3"/>
+    <motor name="motor5" joint="joint5" gear="10" ctrlrange="-3 3"/>
+    <motor name="motor6" joint="joint6" gear="5"  ctrlrange="-2 2"/>
+  </actuator>
+
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <!--  Keyframes (default poses for quick-check)                -->
+  <!-- ══════════════════════════════════════════════════════════ -->
+  <keyframe>
+    <key name="home"     qpos="0   0    0    0  0   0"/>
+    <key name="reach"    qpos="0  -0.8  1.2  0  0.5 0"/>
+    <key name="folded"   qpos="0   1.5 -1.5  0  0   0"/>
+    <key name="stretch"  qpos="0  -0.5  0.5  0  0.3 0"/>
+  </keyframe>
+
+</mujoco>
