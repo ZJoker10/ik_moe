@@ -1,0 +1,111 @@
+{
+  "test_data": "data/ik_heldout_seed12345.npz",
+  "n_samples": 2000,
+  "thresholds": {
+    "strict": "pos<=5mm & ori<=5deg",
+    "primary": "pos<=10mm & ori<=10deg"
+  },
+  "models": {
+    "moe": {
+      "n_samples": 2000,
+      "position_mm": {
+        "median": 249.56361559816997,
+        "p95": 559.4972834162286,
+        "mean": 285.35767455679076
+      },
+      "orientation_deg": {
+        "median": 120.92746120915405,
+        "p95": 174.92630438774304,
+        "mean": 117.08395223118748
+      },
+      "success_rate_pct": {
+        "pos<=5mm_and_ori<=5deg": 0.0,
+        "pos<=10mm_and_ori<=10deg": 0.0,
+        "pos<=25mm_and_ori<=15deg": 0.0
+      },
+      "within_joint_limits_pct": 99.55000000000001,
+      "joint_rmse_rad": 1.3923846573063006,
+      "per_joint_rmse_rad": [
+        1.5806013205051515,
+        0.8397090933953684,
+        0.4808506721800534,
+        1.8375480431157885,
+        1.221719755069979,
+        1.8244448382660066
+      ],
+      "meta": {
+        "checkpoint": "models/best_model.pt",
+        "epoch": 48,
+        "stored_val_mse": 1.9370657205581665
+      },
+      "eval_seconds": 0.031041860580444336
+    },
+    "mlp": {
+      "n_samples": 2000,
+      "position_mm": {
+        "median": 245.95377071515992,
+        "p95": 562.6457471464536,
+        "mean": 280.3288284056934
+      },
+      "orientation_deg": {
+        "median": 120.11440904039175,
+        "p95": 174.8285442861167,
+        "mean": 117.10389822493138
+      },
+      "success_rate_pct": {
+        "pos<=5mm_and_ori<=5deg": 0.0,
+        "pos<=10mm_and_ori<=10deg": 0.0,
+        "pos<=25mm_and_ori<=15deg": 0.0
+      },
+      "within_joint_limits_pct": 99.65,
+      "joint_rmse_rad": 1.3934984353167001,
+      "per_joint_rmse_rad": [
+        1.585489960506561,
+        0.8437696953712556,
+        0.48439384201219765,
+        1.8338885897208888,
+        1.221860271202144,
+        1.8260816919449585
+      ],
+      "meta": {
+        "checkpoint": "models/baseline.pt"
+      },
+      "eval_seconds": 0.02947688102722168
+    },
+    "dls": {
+      "n_samples": 2000,
+      "position_mm": {
+        "median": 0.006134027739964948,
+        "p95": 6.8286650801127,
+        "mean": 2.2083299341067395
+      },
+      "orientation_deg": {
+        "median": 4.931974739844181e-05,
+        "p95": 4.867798712554142,
+        "mean": 1.1617125694098058
+      },
+      "success_rate_pct": {
+        "pos<=5mm_and_ori<=5deg": 93.60000000000001,
+        "pos<=10mm_and_ori<=10deg": 94.75,
+        "pos<=25mm_and_ori<=15deg": 96.25
+      },
+      "within_joint_limits_pct": 100.0,
+      "joint_rmse_rad": 1.7442925905920001,
+      "per_joint_rmse_rad": [
+        1.744054271998176,
+        0.9004225933576914,
+        0.3983662137868574,
+        2.3738185537517045,
+        1.7785183856213178,
+        2.333670046267262
+      ],
+      "meta": {
+        "restarts": 8,
+        "max_iters": 100,
+        "damping": 0.05,
+        "max_step_rad": 0.5
+      },
+      "eval_seconds": 0.029299020767211914
+    }
+  }
+}

@@ -4,10 +4,10 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Explainable MoE for PUMA 560 IK | Zeyad</title>
-<meta name="description" content="A Mixture-of-Experts inverse kinematics solver for the PUMA 560 robot arm — achieving RMSE 1.39 rad with 100% interpretable gating heatmaps.">
+<meta name="description" content="An explainable Mixture-of-Experts inverse kinematics experiment for the PUMA 560 arm — and an honest held-out evaluation showing 0% end-effector success versus 94.75% for damped least squares.">
 <meta name="theme-color" content="#0d1117">
 <meta property="og:title" content="Explainable MoE for PUMA 560 IK">
-<meta property="og:description" content="An MoE neural network for robot IK that matches a single MLP's accuracy (1.39 rad RMSE) while providing interpretable gating heatmaps.">
+<meta property="og:description" content="An explainable MoE for robot IK, evaluated honestly: 0% of held-out targets reached within 10 mm and 10° (median 250 mm error) versus 94.75% for damped least squares.">
 <meta property="og:image" content="visualizations/gating_heatmap.png">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
@@ -330,15 +330,16 @@ pre .number { color:#79c0ff; }
       with a <span class="gradient">Mixture-of-Experts</span>
     </h1>
     <p class="subtitle">
-      A hard-routing MoE that matches a single MLP's IK accuracy on the PUMA 560
-      while giving you <strong>interpretable gating heatmaps</strong> — so you know
-      exactly how every joint angle is chosen.
+      A hard-routing MoE for the PUMA 560 with <strong>interpretable gating heatmaps</strong>.
+      On a fresh held-out set it reaches <strong>0%</strong> of targets within 10 mm and 10°
+      (median 250 mm error), while damped least squares solves <strong>94.75%</strong>.
+      A negative result about picking the wrong metric for one-to-many IK.
     </p>
     <div class="hero-metrics">
-      <div class="metric"><span class="num">1.39 rad</span><span class="lab">RMSE</span></div>
-      <div class="metric"><span class="num">4</span><span class="lab">Experts</span></div>
+      <div class="metric"><span class="num">0%</span><span class="lab">MoE ≤10 mm &amp; 10°</span></div>
+      <div class="metric"><span class="num">94.75%</span><span class="lab">DLS ≤10 mm &amp; 10°</span></div>
+      <div class="metric"><span class="num">250 mm</span><span class="lab">MoE median pos error</span></div>
       <div class="metric"><span class="num">273K</span><span class="lab">Parameters</span></div>
-      <div class="metric"><span class="num">3→6</span><span class="lab">IO Shape</span></div>
     </div>
     <div class="cta-row">
       <a href="#demo" class="cta primary">Explore the Gating →</a>
@@ -413,7 +414,7 @@ pre .number { color:#79c0ff; }
     <div class="arch-card">
       <div class="icon">🧠</div>
       <h4>4 Expert Networks</h4>
-      <p>Each expert is a 3→128→128→6 MLP. They learn non-overlapping solution regions through hard routing.</p>
+      <p>Each expert is a 3→256→256→6 MLP in the released checkpoint (hidden_dim=256). Routing assigns regions, though the averaged outputs still miss the target.</p>
     </div>
     <div class="arch-card">
       <div class="icon">🚦</div>
@@ -445,7 +446,7 @@ pre .number { color:#79c0ff; }
   <pre><span class="comment"># Architecture</span>
 ExplainableMoE(
   Router:  Linear(3 → 32)  →  Linear(32 → 4)  <span class="comment"># Hard top-1</span>
-  Experts: 4 × MLP(3 → 128 → 128 → 6)          <span class="comment"># 273K params total</span>
+  Experts: 4 × MLP(3 → 256 → 256 → 6)          <span class="comment"># 273K params total (checkpoint)</span>
   Init:    K-means on (x,y,z) → cross-entropy   <span class="comment"># Spatial partition</span>
   Loss:    Joint MSE + Oracle aux (KL)           <span class="comment"># Supervises gate</span>
 )</pre>
@@ -534,7 +535,7 @@ ExplainableMoE(
 <!-- ═══ The Metric Bug ═══ -->
 <section id="bug">
   <div class="section-label">The Debugging Story</div>
-  <h2>The <span class="highlight">Metric Bug</span> That Hid My Real Results</h2>
+  <h2>The <span class="highlight">Metric Bug</span> That Fooled Me</h2>
 
   <p>
     For <strong>three weeks</strong>, every experiment showed RMSE ~3.41 rad. I tried
@@ -581,40 +582,76 @@ loss = F.mse_loss(pred, target, <span class="keyword">reduction</span>=<span cla
     baseline <em>before</em> training. If I had checked that random predictions give
     the expected RMSE, I'd have caught this in 5 minutes instead of 3 weeks.
   </p>
+  <p>
+    But fixing the bug only gave a correct <em>joint-space</em> number. It did not
+    make the metric measure the task. Looking at the actual end-effector error on
+    held-out data revealed the larger problem below.
+  </p>
 </section>
 
 <!-- ═══ Results ═══ -->
 <section id="results">
-  <div class="section-label">Results</div>
-  <h2>MoE Matches Baseline <span class="highlight">with Explainability</span></h2>
+  <div class="section-label">Held-Out Evaluation</div>
+  <h2>Measured as IK, the MoE <span class="highlight">Fails</span></h2>
+
+  <p>
+    Fresh held-out set: 2000 targets generated with the same synthetic generator
+    at a different seed (seed 12345; 0 exact overlap with training data). Errors
+    are computed with MuJoCo forward kinematics at the <code>tip</code> site:
+    position error in millimetres and orientation geodesic error in degrees.
+    Success means position ≤ 10 mm <em>and</em> orientation ≤ 10°.
+  </p>
+
+  <table class="bug-table">
+    <tr>
+      <th>Solver</th><th>Pos median / p95 (mm)</th><th>Ori median / p95 (°)</th>
+      <th>Success ≤5 mm &amp; 5°</th><th>Success ≤10 mm &amp; 10°</th><th>Joint RMSE (rad)</th>
+    </tr>
+    <tr>
+      <td>MoE (4 experts)</td><td>249.6 / 559.5</td><td>120.9 / 174.9</td>
+      <td class="wrong">0.00%</td><td class="wrong">0.00%</td><td class="correct">1.39</td>
+    </tr>
+    <tr>
+      <td>Single MLP</td><td>246.0 / 562.6</td><td>120.1 / 174.8</td>
+      <td class="wrong">0.00%</td><td class="wrong">0.00%</td><td class="correct">1.39</td>
+    </tr>
+    <tr>
+      <td>DLS (multi-start)</td><td>0.006 / 6.83</td><td>0.000 / 4.87</td>
+      <td class="correct">93.60%</td><td class="correct">94.75%</td><td class="wrong">1.74</td>
+    </tr>
+  </table>
 
   <div class="results-grid">
     <div class="result-card">
-      <h4>Single MLP Baseline</h4>
-      <div class="big orange">1.40 rad</div>
-      <div class="sub">RMSE — 68K params, no explainability</div>
+      <h4>MoE success ≤10 mm &amp; 10°</h4>
+      <div class="big orange">0%</div>
+      <div class="sub">Median 250 mm position error — not a usable IK solver</div>
     </div>
     <div class="result-card">
-      <h4>MoE (Ours)</h4>
-      <div class="big green">1.39 rad</div>
-      <div class="sub">RMSE — 273K params, full gating heatmaps</div>
+      <h4>DLS success ≤10 mm &amp; 10°</h4>
+      <div class="big green">94.75%</div>
+      <div class="sub">Same 2000 targets — 8 restarts, 100 iters, damping 0.05</div>
     </div>
     <div class="result-card">
-      <h4>Performance Δ</h4>
-      <div class="big blue">−0.01 rad</div>
-      <div class="sub">Negligible difference — explainability is free</div>
+      <h4>Joint RMSE (MoE vs DLS)</h4>
+      <div class="big blue">1.39 vs 1.74 rad</div>
+      <div class="sub">DLS has worse joint RMSE and solves 94.75% of targets</div>
     </div>
     <div class="result-card">
       <h4>Expert Utilization</h4>
       <div class="big" style="color:#f46d43">4/4</div>
-      <div class="sub">Zero dead experts — balanced routing</div>
+      <div class="sub">Balanced routing works — it just doesn't imply reachability</div>
     </div>
   </div>
 
-  <h3>Per-Joint RMSE</h3>
+  <h3>Why joint RMSE is the wrong metric here</h3>
   <p>
-    Wrist joints (J4, J6) are hardest — they handle the ball-and-socket orientation.
-    The forearm joint (J3) is easiest — it's the most constrained by the workspace.
+    IK is one-to-many: many joint configurations reach the same pose. L2 training
+    averages incompatible solutions into a pose that reaches nothing, yet joint
+    RMSE still looks low. DLS picks <em>any</em> valid configuration, so its joint
+    RMSE versus the recorded training configuration is larger (1.74 rad) even
+    though it reaches 94.75% of targets. Comparing the MoE only to a same-family
+    MLP (1.40 rad) could never expose this — both share the same failure mode.
   </p>
 
   <div class="diagram-box" id="rmse-chart-box" style="padding:16px">
@@ -624,9 +661,16 @@ loss = F.mse_loss(pred, target, <span class="keyword">reduction</span>=<span cla
       <!-- Will be drawn by JS -->
     </svg>
     <div class="caption">
-      Blue dashed line shows overall RMSE (1.39 rad). Wrist joints (J4, J6) dominate.
+      MoE per-joint RMSE (overall 1.39 rad). Wrist joints (J4, J6) dominate — and low
+      joint error did not mean the predicted pose was reachable.
     </div>
   </div>
+
+  <p style="font-size:0.82rem;color:#8b949e">
+    Protocol and reproduction commands are in the README (<code>src/evaluate_ee.py</code>;
+    saved output <code>results/ee_eval.json</code>). Note: <code>data/</code> and
+    <code>models/*.pt</code> are gitignored and not part of the repository.
+  </p>
 </section>
 
 <!-- ═══ Explainability ═══ -->
@@ -715,8 +759,8 @@ loss = F.mse_loss(pred, target, <span class="keyword">reduction</span>=<span cla
     <li class="reveal">
       <span class="num">5</span>
       <div>
-        <strong>Explainability doesn't cost accuracy</strong>
-        <p>The MoE (1.39 rad) matches the single MLP baseline (1.40 rad) within noise. The gating heatmaps are free — you get interpretability with zero accuracy trade-off.</p>
+        <strong>Matching a weak baseline proves nothing</strong>
+        <p>The MoE (1.39 rad) matched the single MLP (1.40 rad) on joint RMSE, but on a held-out set both reach 0% of targets within 10 mm / 10°. DLS reaches 94.75% despite worse joint RMSE (1.74 rad). Measure the task (end-effector pose + success rate) against a different family of solver, not only a proxy against a sibling model.</p>
       </div>
     </li>
   </ul>

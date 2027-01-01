@@ -61,6 +61,47 @@ def forward_kinematics(joint_angles: List[float]) -> Tuple[float, float, float]:
     return (float(pos[0]), float(pos[1]), float(pos[2]))
 
 
+def forward_kinematics_pose(joint_angles: List[float]):
+    """
+    Compute the end-effector position and orientation for given joint angles.
+
+    Args:
+        joint_angles: List of 6 joint angles in radians [joint1..joint6].
+
+    Returns:
+        (pos, rot): pos is (3,) end-effector position in metres; rot is the
+        (3, 3) rotation matrix of the 'tip' site in the world frame.
+    """
+    assert len(joint_angles) == 6, f"Expected 6 joint angles, got {len(joint_angles)}"
+    model, data = _ensure_model()
+    data.qpos[:6] = joint_angles
+    mujoco.mj_forward(model, data)
+    site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "tip")
+    pos = data.site_xpos[site_id].copy()
+    rot = data.site_xmat[site_id].reshape(3, 3).copy()
+    return pos, rot
+
+
+def site_jacobian(joint_angles: List[float]) -> "np.ndarray":
+    """
+    Compute the 6×6 geometric Jacobian of the 'tip' site in the world frame.
+
+    Rows 0:3 are the translational Jacobian (m/rad); rows 3:6 are the
+    rotational Jacobian (rad/rad) for angular velocity in world coordinates.
+    """
+    import numpy as np
+
+    assert len(joint_angles) == 6, f"Expected 6 joint angles, got {len(joint_angles)}"
+    model, data = _ensure_model()
+    data.qpos[:6] = joint_angles
+    mujoco.mj_forward(model, data)
+    site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, "tip")
+    jacp = np.zeros((3, model.nv))
+    jacr = np.zeros((3, model.nv))
+    mujoco.mj_jacSite(model, data, jacp, jacr, site_id)
+    return np.vstack([jacp[:, :6], jacr[:, :6]])
+
+
 def get_joint_limits() -> Tuple[List[float], List[float]]:
     """
     Get the position limits for each joint.
