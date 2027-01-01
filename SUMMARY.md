@@ -1,79 +1,77 @@
 # Explainable MoE for PUMA 560 IK — Project Summary
 
-## What We Built
-An **Explainable Mixture-of-Experts (MoE)** neural network that maps 3D end-effector positions
-(x, y, z) → 6 joint angles (θ₁..θ₆) for the PUMA 560 robot arm, with **built-in explainability**
-— the gating network reveals which expert "owns" each region of the workspace.
+## Current status (honest evaluation)
 
-## Architecture
-- **4 Expert networks**: each is a 3→256→128→6 MLP that learns a local IK solution branch
-- **Gating network**: 3→32→4 MLP with softmax, assigns each (x,y,z) to the best expert
-- **Geometric initialization**: k-means clustering of workspace → gating weights initialized
-  to match the cluster partition (98% accuracy at init)
-- **Straight-through hard routing**: inference uses hard top-1 routing; training uses the
-  straight-through estimator so gradients flow through the discrete decision
-- **Oracle auxiliary loss**: KL divergence between gating softmax and F.softmin over expert
-  MSEs — directly supervises the gating network
+This project was built as an Explainable Mixture-of-Experts network mapping 3D
+end-effector positions (x, y, z) → 6 joint angles for the PUMA 560 arm, with
+interpretable gating. The gating visualization works.
 
-## Key Finding: The Metric Bug
-The validation MSE was dividing by `batch_size` instead of `batch_size × 6` (6 joints),
-**inflating RMSE by √6 ≈ 2.45×**. All experiments reporting RMSE ~3.41 rad were actually
-achieving **true RMSE ~1.39 rad** — matching the single MLP baseline.
+**It does not solve inverse kinematics.** On a fresh held-out set of 2000
+targets (seed 12345, 0 exact overlap with training data), evaluated with MuJoCo
+forward kinematics at the `tip` site:
 
-**The MoE was working all along.**
+| Solver | Pos err median / p95 (mm) | Ori err median / p95 (°) | Success ≤5 mm & 5° | Success ≤10 mm & 10° | Joint RMSE (rad) |
+|---|---:|---:|---:|---:|---:|
+| MoE (`models/best_model.pt`) | 249.6 / 559.5 | 120.9 / 174.9 | 0.00% | 0.00% | 1.39 |
+| MLP (`models/baseline.pt`) | 246.0 / 562.6 | 120.1 / 174.8 | 0.00% | 0.00% | 1.39 |
+| DLS (8 restarts, 100 iters, damping 0.05) | 0.006 / 6.83 | 0.000 / 4.87 | 93.60% | 94.75% | 1.74 |
 
-## Results
-| Model | True RMSE | Explainability? |
-|-------|-----------|----------------|
-| Single MLP (256→256→6) | 1.40 rad | ❌ No |
-| MoE (4 experts, ST hard-routing) | **1.39 rad** | ✅ Yes |
+Full output: `results/ee_eval.json`. Reproduce with `src/evaluate_ee.py` after
+generating `data/ik_heldout_seed12345.npz` (see README). Note `data/` and
+`models/*.pt` are gitignored, so checkpoints are not in the repository.
 
-Per-joint RMSE breakdown (MoE):
-- Joint 1: 1.58 rad — hardest (base rotation, wide range)
-- Joint 2: 0.86 rad — good
-- Joint 3: 0.50 rad — best (forearm, limited range)
-- Joint 4: 1.84 rad — hardest (wrist)
-- Joint 5: 1.23 rad — moderate
-- Joint 6: 1.82 rad — hardest (wrist roll)
+## Why the original 1.39 rad headline was wrong
 
-Expert utilization: E0=23%, E1=37%, E2=23%, E3=17% — well-balanced, no dead experts.
+The 1.39 rad figure was the RMS error of the predicted **joint angles** on a
+random 20% validation split of `data/ik_dataset.npz`, computed in `validate()`
+in `src/train.py`. It is not an end-effector error. Because IK is one-to-many,
+averaging joint angles over incompatible solutions yields a low joint RMSE
+while missing the target completely (~250 mm median). DLS reaches 94.75% of
+targets despite a *worse* joint RMSE (1.74 rad).
+
+`data/ik_dataset_test.npz` was never a test set: all 500 rows appear verbatim
+in `data/ik_dataset.npz`.
+
+## The metric bug (real, but only half the story)
+
+Validation MSE divided a sum over 6 joints by `batch_size` instead of
+`batch_size × 6`, inflating RMSE by √6 ≈ 2.45× (reported ~3.41 rad). Fixing it
+gave the joint-space 1.39 rad — but the metric itself was still the wrong one;
+no baseline check could reveal that because both MoE and MLP share the same
+L2-averaging failure mode.
+
+## Architecture (as trained)
+
+- 4 experts, each a 3→256→256→6 MLP (`hidden_dim=256` in the checkpoint;
+  `model.py` default is 128), hard top-1 routing.
+- Gating network 3→32→4, k-means geometric initialization, ST estimator,
+  oracle auxiliary KL loss.
+- Total ~273K parameters.
 
 ## Deliverables
+
 | File | Description |
-|------|-------------|
+|---|---|
 | `src/model.py` | ExplainableMoE with hard routing, ST estimator, geometric init |
 | `src/train.py` | Phased training pipeline with oracle aux loss |
+| `src/evaluate_ee.py` | Held-out EE position/orientation evaluation + DLS baseline |
+| `src/fk.py` | MuJoCo FK: position, orientation (`site_xmat`), 6×6 Jacobian |
 | `src/explain.py` | Gating heatmaps, utilization charts, per-joint RMSE |
 | `src/export_dashboard_data.py` | Binary gating surface + robot poses export |
 | `src/data_gen.py` | Synthetic IK dataset generator (MuJoCo FK) |
-| `portfolio/index.html` | **Polished portfolio page** — 7 sections, 2D slice viewer, inline SVG charts |
-| `portfolio/embed.html` | Lightweight Three.js viewport (postMessage API) |
-| `portfolio/extract_slices.py` | Extracts z-level PNG slices from gating_surface.bin |
-| `portfolio/.github/workflows/deploy.yml` | Auto-deploy to GitHub Pages |
-| `visualizations/` | Heatmap slices, gating surface, robot poses, per-joint RMSE |
-| `models/best_model.pt` | Best MoE checkpoint (RMSE 1.39 rad) |
+| `results/ee_eval.json` | Saved held-out evaluation results (2000 samples) |
+| `portfolio/index.html` | Portfolio page, updated with honest results |
+| `models/robot/puma560.xml` | Bundled MuJoCo model |
 
-## How to Use
-```bash
-# Train the MoE (already done)
-python3 src/train.py --dataset data/ik_dataset.npz --num-experts 4
+## Lessons
 
-# Generate visualizations
-python3 src/explain.py
-
-# Export gating surface for dashboards
-python3 src/export_dashboard_data.py
-
-# Extract z-level slice PNGs (for portfolio)
-python3 portfolio/extract_slices.py
-
-# View the portfolio locally
-cd ik_moe/portfolio && python3 -m http.server 8080
-# Then open http://localhost:8080/
-```
+1. Report task metrics (end-effector error, success rate), not proxy metrics.
+2. Validate against a solver from a different family (DLS), not only a same-family MLP.
+3. Check dataset leakage: the old "test" set was a subset of training.
+4. For one-to-many regression, an L2 loss on one solution is fundamentally mismatched.
 
 ## Next Ideas
-- **6-expert model**: auto-encoder for the full 6D joint space
-- **Online learning**: fine-tune on real sensor data with a small adaptation head
-- **Uncertainty quantification**: add a variance head per expert
-- **Hierarchical MoE**: region-level → pose-level gating
+
+- Train directly on pose loss (FK position + orientation) or predict a mixture of solutions.
+- Learn a warm start / residual for DLS instead of direct regression.
+- Use the verified iterative solver in `ik-arm-inverse-kinematics-ros2-node` for real IK.
